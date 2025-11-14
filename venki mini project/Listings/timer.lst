@@ -1,0 +1,562 @@
+C51 COMPILER V9.60.7.0   TIMER                                                             11/08/2025 16:21:21 PAGE 1   
+
+
+C51 COMPILER V9.60.7.0, COMPILATION OF MODULE TIMER
+OBJECT MODULE PLACED IN .\Objects\timer.obj
+COMPILER INVOKED BY: C:\Keil_v5\C51\BIN\C51.EXE timer.c OPTIMIZE(8,SPEED) BROWSE DEBUG OBJECTEXTEND PRINT(.\Listings\tim
+                    -er.lst) TABS(2) OBJECT(.\Objects\timer.obj)
+
+line level    source
+
+   1          ###
+*** WARNING C314 IN LINE 1 OF timer.c: bad #directive syntax
+   2          
+   3          
+   4          
+   5          //PROG. Version 11.10.23.17
+   6           
+   7          // interfacing ds1307 with 80C51
+   8           
+   9          #include<reg51.h>
+  10           
+  11          /* pins used for external h/w */
+  12           
+  13          sbit RS=P2^1;  //connect p2.1 to rs pin of lcd
+  14           
+  15          sbit EN=P2^3;  //connect p2.3 to en pin of lcd
+  16           
+  17          sbit SCL=P2^4;  //i2c clock pin
+  18           
+  19          sbit SDA=P2^5;  //i2c data pin   
+  20           
+  21          sbit SET=P2^0; //set button pin
+  22           
+  23          sbit INR=P2^2; //increment button pin
+  24           
+  25          /* some required define(s)*/
+  26           
+  27          #define delay_us _nop_(); //generates 1 microsecond delay 
+  28           
+  29          #define LCD P1 //port1 connected to LCD data pins 
+  30           
+  31          #define SCLHIGH  SCL=1;
+  32           
+  33          #define SCLLOW   SCL=0;
+  34           
+  35          #define SDAHIGH  SDA=1;
+  36           
+  37          #define SDALOW   SDA=0; 
+  38           
+  39          /*various functions used in whole program*/
+  40           
+  41          void _nop_(void);
+  42           
+  43          void init_lcd(void);
+  44           
+  45          void cmd_lcd(unsigned char);
+  46           
+  47          void write_lcd(unsigned char);
+  48           
+  49          void display_lcd(unsigned char *);
+  50           
+  51          void delay_ms(unsigned int); 
+  52           
+  53          void init_rtc(void);
+C51 COMPILER V9.60.7.0   TIMER                                                             11/08/2025 16:21:21 PAGE 2   
+
+  54           
+  55          void set_rtc(void);
+  56           
+  57          void strt_msg(void);
+  58           
+  59          void start(void);
+  60           
+  61          void stop(void);
+  62           
+  63          void send_byte(unsigned char);
+  64           
+  65          unsigned char receive_byte(unsigned char);
+  66           
+  67          void write_i2c(unsigned char,unsigned char,unsigned char);
+  68           
+  69          void set_value(void);
+  70           
+  71          void stpwtch(void);
+  72           
+  73          unsigned char read_i2c(unsigned char,unsigned char); 
+  74           
+  75          //Give time here to set initial values to ds 1307 as specified in timekeeper register 
+  76          unsigned char clock[]={0x00,0x00,0x12,0x07,0x08,0x11,0x25}; 
+  77          //clock[]={seconds,minutes,hours,day_of_week,date,month,year};
+  78          //Current: 12:00:00 Saturday, 08/11/2025
+  79           
+  80          unsigned char stp[]={0x00,0x00,0x00};
+  81          //stopwatch initial value
+  82           
+  83          unsigned char *s[]={"SUN","MON","TUE","WED","THU","FRI","SAT"};
+  84           
+  85          unsigned char slave_ack,add=0,c,k,sas;
+  86           
+  87          unsigned int num;
+  88           
+  89           
+  90          void main(void)
+  91          { 
+  92   1      init_lcd();
+  93   1       
+  94   1      strt_msg();
+  95   1       
+  96   1      //COMMENT THIS SECTION WHILE TRANSFRING PROGRAM SECOND TIME IN H/W 
+  97   1      //init_rtc();  //Commented out - Use SET button to set time, or uncomment for first-time setup
+  98   1       
+  99   1      //always do this
+ 100   1      while(1)
+ 101   1      {
+ 102   2       
+ 103   2      if(SET==0)
+ 104   2      set_value();
+ 105   2       
+ 106   2      c=read_i2c(0xd0,0x02);//read hours register and display on LCD
+ 107   2      /* IMP rtc ds 1307 understands BCD no.sys. our 8051 uC understands HEX no.sys.
+ 108   2       and LCD requires ASCII data,,,,,,,,,,,,,,,,,,
+ 109   2       e.g. lets consider if data read from 1307 is 12 (BCD) i.e. 0001 0010 (BIN)
+ 110   2       so 8051 consider it as 18 (DECIMAL)
+ 111   2       x1=(18/16)+48=49(ASCII) i.e. lcd will show 1 and
+ 112   2       x2=(18%16)+48=50(ASCII) i.e. lcd will show 2
+ 113   2       i.e. 12 on lcd                                        */
+ 114   2      write_lcd((c/16)+48);
+ 115   2      write_lcd((c%16)+48);
+C51 COMPILER V9.60.7.0   TIMER                                                             11/08/2025 16:21:21 PAGE 3   
+
+ 116   2      write_lcd(':');
+ 117   2      sas = c & 0x20;
+ 118   2       
+ 119   2       
+ 120   2      c=read_i2c(0xd0,0x01);//read minutes register and display on LCD
+ 121   2      write_lcd((c/16)+48);
+ 122   2      write_lcd((c%16)+48);
+ 123   2      write_lcd(':');
+ 124   2       
+ 125   2      c=read_i2c(0xd0,0x00);//read seconds register and display on LCD
+ 126   2      write_lcd((c/16)+48);
+ 127   2      write_lcd((c%16)+48);
+ 128   2      write_lcd(' ');                          
+ 129   2       
+ 130   2      display_lcd(s[read_i2c(0xd0,0x03)]);//read day register and display 
+ 131   2      //write_lcd(*s[read_i2c(0xd0,0x03)]);
+ 132   2       
+ 133   2      cmd_lcd(0xc0);// Go to starting position of 2nd line of LCD
+ 134   2       
+ 135   2      c=read_i2c(0xd0,0x04);//read date register and display on LCD
+ 136   2      write_lcd((c/16)+48);
+ 137   2      write_lcd((c%16)+48);
+ 138   2      write_lcd('/');
+ 139   2       
+ 140   2      c=read_i2c(0xd0,0x05);//read month register and display on LCD
+ 141   2      write_lcd((c/16)+48);
+ 142   2      write_lcd((c%16)+48);
+ 143   2      write_lcd('/');
+ 144   2       
+ 145   2      write_lcd('2'); //write 1st 2 digits of year bcoz only last 2 bits are stored in rtc
+ 146   2      write_lcd('0');
+ 147   2      c=read_i2c(0xd0,0x06);//read year register and display on LCD
+ 148   2      write_lcd((c/16)+48);
+ 149   2      write_lcd((c%16)+48);
+ 150   2       
+ 151   2      write_lcd(32);    //THIS SECTION SHOWS am/pm
+ 152   2      if(sas == 0x20)
+ 153   2      {
+ 154   3      display_lcd("AM");
+ 155   3      //write_lcd(49);
+ 156   3      }
+ 157   2      else
+ 158   2      {
+ 159   3      //write_lcd(48);
+ 160   3        display_lcd("PM");
+ 161   3      }
+ 162   2       
+ 163   2      delay_ms(110);
+ 164   2      cmd_lcd(0x01); // Go to starting position of 1st line of LCD 
+ 165   2      }
+ 166   1          
+ 167   1      }
+ 168           
+ 169           
+ 170           
+ 171          void start(void) //starts i2c, if both SCK & SDA are idle
+ 172          { 
+ 173   1      if(SCL==0) //check SCK. if SCK busy, return else SCK idle
+ 174   1      return;
+ 175   1      if(SDA==0) //check SDA. if SDA busy, return else SDA idle
+ 176   1      return;
+ 177   1       
+C51 COMPILER V9.60.7.0   TIMER                                                             11/08/2025 16:21:21 PAGE 4   
+
+ 178   1      SDALOW  //High to Low transition on data line SDA makes d start condition
+ 179   1      delay_us
+ 180   1       
+ 181   1      SCLLOW  //clock low   
+ 182   1      delay_us 
+ 183   1      }
+ 184           
+ 185           
+ 186          void stop(void) //stops i2c, releasing the bus
+ 187          {        
+ 188   1      SDALOW //data low
+ 189   1      SCLHIGH //clock high
+ 190   1      delay_us
+ 191   1      SDAHIGH //Low to High transition on data line SDA makes d stop condition
+ 192   1      delay_us
+ 193   1      }
+ 194           
+ 195           
+ 196          void send_byte(unsigned char c) //transmits one byte of data to i2c bus
+ 197          {
+ 198   1      unsigned mask=0x80;
+ 199   1      do   //transmits 8 bits
+ 200   1      {
+ 201   2      if(c&mask)  //set data line accordingly(0 or 1)
+ 202   2      SDAHIGH //data high
+ 203   2      else
+ 204   2      SDALOW  //data low
+ 205   2       
+ 206   2      //generate colck 
+ 207   2      SCLHIGH   //clock high
+ 208   2      delay_us
+ 209   2       
+ 210   2      SCLLOW   //clock low
+ 211   2      delay_us
+ 212   2       
+ 213   2      mask/=2;  //shift mask
+ 214   2      }while(mask>0);
+ 215   1       
+ 216   1      SDAHIGH  //release data line for acknowledge
+ 217   1      SCLHIGH  //send clock for acknowledge
+ 218   1      delay_us
+ 219   1      slave_ack=SDA; //read data pin for acknowledge
+ 220   1      SCLLOW  //clock low
+ 221   1      delay_us
+ 222   1      }
+ 223           
+ 224          unsigned char receive_byte(unsigned char master_ack) //receives one byte of data from i2c bus
+ 225          {
+ 226   1      unsigned char c=0,mask=0x80;
+ 227   1      do   //receive 8 bits
+ 228   1      {
+ 229   2      SCLHIGH  //clock high
+ 230   2      delay_us
+ 231   2       
+ 232   2      if(SDA==1)  //read data
+ 233   2      c|=mask;    //store data
+ 234   2         SCLLOW   //clock low
+ 235   2         delay_us
+ 236   2         mask/=2;  //shift mask
+ 237   2      }while(mask>0);
+ 238   1       
+ 239   1      if(master_ack==1)
+C51 COMPILER V9.60.7.0   TIMER                                                             11/08/2025 16:21:21 PAGE 5   
+
+ 240   1      SDAHIGH  //don't acknowledge
+ 241   1      else
+ 242   1      SDALOW  //acknowledge
+ 243   1       
+ 244   1          SCLHIGH  //clock high
+ 245   1          delay_us
+ 246   1         
+ 247   1          SCLLOW  //clock low
+ 248   1          delay_us
+ 249   1       
+ 250   1      SDAHIGH  //data high
+ 251   1       
+ 252   1      return c;
+ 253   1      }
+ 254           
+ 255           
+ 256          void write_i2c(unsigned char device_id,unsigned char location,unsigned char c)
+ 257          //writes one byte of data(c) to slave device(device_id) at given address(location)
+ 258          {
+ 259   1      do
+ 260   1      {
+ 261   2      start();       //starts i2c bus
+ 262   2      send_byte(device_id);   //select slave device
+ 263   2      if(slave_ack==1)   //if acknowledge not received, stop i2c bus
+ 264   2      stop();
+ 265   2      }while(slave_ack==1);  //loop until acknowledge is received
+ 266   1       
+ 267   1      send_byte(location);  //send address location
+ 268   1      send_byte(c);  //send data to i2c bus
+ 269   1      stop();  //stop i2c bus
+ 270   1      }
+ 271           
+ 272           
+ 273          unsigned char read_i2c(unsigned char device_id,unsigned char location)
+ 274          //reads one byte of data(c) from slave device(device_id) at given address(location)
+ 275          {
+ 276   1      unsigned char c;
+ 277   1      do
+ 278   1      {
+ 279   2      start();   //starts i2c bus  
+ 280   2      send_byte(device_id); //select slave device
+ 281   2      if(slave_ack==1) //if acknowledge not received, stop i2c bus
+ 282   2      stop();
+ 283   2      }while(slave_ack==1); //loop until acknowledge is received   
+ 284   1       
+ 285   1      send_byte(location);  //send address location     
+ 286   1      stop(); //stop i2c bus
+ 287   1      start(); //starts i2c bus  
+ 288   1      send_byte(device_id+1); //select slave device in read mode
+ 289   1      c=receive_byte(1); //receive data from i2c bus
+ 290   1      stop(); //stop i2c bus
+ 291   1      return c;
+ 292   1      }
+ 293           
+ 294           
+ 295          void init_lcd(void)
+ 296          //initialize lcd
+ 297          {                           
+ 298   1      delay_ms(10); //delay 10 milliseconds
+ 299   1       
+ 300   1      cmd_lcd(0x0e); //lcd on, cursor on
+ 301   1      delay_ms(10);
+C51 COMPILER V9.60.7.0   TIMER                                                             11/08/2025 16:21:21 PAGE 6   
+
+ 302   1       
+ 303   1      cmd_lcd(0x38); //8 bit initialize, 5x7 character font, 16x2 display
+ 304   1      delay_ms(10);
+ 305   1       
+ 306   1      cmd_lcd(0x06); //right shift cursor automatically after each character is displayed
+ 307   1      delay_ms(10);
+ 308   1       
+ 309   1      cmd_lcd(0x01); //clear lcd
+ 310   1      delay_ms(10);
+ 311   1       
+ 312   1      cmd_lcd (0x80);
+ 313   1      }
+ 314           
+ 315           
+ 316          void cmd_lcd(unsigned char c)
+ 317          //transmit command or instruction to lcd
+ 318          {
+ 319   1      EN=1;
+ 320   1      RS=0; //clear register select pin
+ 321   1      LCD=c; //load 8 bit data
+ 322   1      EN=0; //clear enable pin
+ 323   1      delay_ms(2); //delay 2 milliseconds
+ 324   1      }
+ 325           
+ 326           
+ 327          void write_lcd(unsigned char c)
+ 328          //transmit a character to be displayed on lcd
+ 329          {
+ 330   1      EN=1; //set enable pin
+ 331   1      RS=1; //set register select pin
+ 332   1      LCD=c;  //load 8 bit data
+ 333   1      EN=0; //clear enable pin
+ 334   1      delay_ms(2); //delay 2 milliseconds
+ 335   1      }
+ 336           
+ 337           
+ 338          void display_lcd(unsigned char *s)
+ 339          //transmit a string to be displayed on lcd
+ 340          {
+ 341   1      while(*s)
+ 342   1      write_lcd(*s++);
+ 343   1      }
+ 344           
+ 345           
+ 346          void delay_ms(unsigned int i)
+ 347          //generates delay in milli seconds
+ 348          {
+ 349   1      unsigned int j;
+ 350   1      while(i-->0)
+ 351   1      {
+ 352   2      for(j=0;j<500;j++)
+ 353   2      {
+ 354   3          ;
+ 355   3      }
+ 356   2      }
+ 357   1      }   
+ 358           
+ 359           
+ 360          void set_value(void)
+ 361          //this function used for setting time using SET & INC buttons or pins
+ 362          {
+ 363   1      cmd_lcd(0x80);
+C51 COMPILER V9.60.7.0   TIMER                                                             11/08/2025 16:21:21 PAGE 7   
+
+ 364   1      display_lcd("WELCOME TO TIME");
+ 365   1      cmd_lcd(0xC0);
+ 366   1      display_lcd(" SET WIZARD !!!");
+ 367   1      delay_ms(300);
+ 368   1      cmd_lcd(0x01);
+ 369   1      cmd_lcd(0x80);
+ 370   1      display_lcd(" SET YOUR RTC ?");
+ 371   1      cmd_lcd(0xC0);
+ 372   1      display_lcd("YES        NEXT");
+ 373   1      while(1)
+ 374   1      {
+ 375   2      if(SET==0)
+ 376   2      { 
+ 377   3      set_rtc();
+ 378   3      break;
+ 379   3      }
+ 380   2      if(INR==0)
+ 381   2      {
+ 382   3      cmd_lcd(0x01);
+ 383   3      stpwtch();
+ 384   3      break;
+ 385   3      }
+ 386   2      }
+ 387   1      } 
+ 388           
+ 389          void init_rtc()
+ 390          {
+ 391   1      while(add<=6)    //update real time clock ic i.e. ds1307 with time
+ 392   1      {
+ 393   2      write_i2c(0xd0,add,clock[add]);
+ 394   2      add++;
+ 395   2      }
+ 396   1      }
+ 397           
+ 398          void strt_msg()
+ 399          {
+ 400   1      unsigned int i;
+ 401   1      display_lcd("STARTING RTC....");
+ 402   1      cmd_lcd(0xC0);
+ 403   1      for(i=0;i<17;i++)
+ 404   1      {
+ 405   2      display_lcd(".");
+ 406   2      delay_ms(15);
+ 407   2      }
+ 408   1      cmd_lcd(0x01);
+ 409   1      }
+ 410           
+ 411          void set_rtc()
+ 412          {
+ 413   1          unsigned char cnt=0x00;
+ 414   1      unsigned char q,p,i=0x00;
+ 415   1      while(1)
+ 416   1      {
+ 417   2      if(SET==0x00)
+ 418   2      {
+ 419   3      cnt++;
+ 420   3      delay_ms(50); 
+ 421   3      cmd_lcd(0x01); // Go to starting position of 1st line of LCD 
+ 422   3      cmd_lcd(0xc0);
+ 423   3      display_lcd("NEXT     INC");
+ 424   3      cmd_lcd(0x80);
+ 425   3      switch(cnt)
+C51 COMPILER V9.60.7.0   TIMER                                                             11/08/2025 16:21:21 PAGE 8   
+
+ 426   3      {
+ 427   4      case 1:
+ 428   4        display_lcd("Minutes:"); 
+ 429   4      break;
+ 430   4      case 2:
+ 431   4        display_lcd("Hours  :");
+ 432   4      break;
+ 433   4      case 3:
+ 434   4        display_lcd("Day    :");
+ 435   4      break;
+ 436   4      case 4:
+ 437   4        display_lcd("Date   :");
+ 438   4      break;
+ 439   4      case 5:
+ 440   4        display_lcd("Month  :");
+ 441   4      break;
+ 442   4         case 6:
+ 443   4        display_lcd("Year   :"); 
+ 444   4      }
+ 445   3      } 
+ 446   2      if(INR==0)
+ 447   2      break;
+ 448   2      if(cnt>6)
+ 449   2      return;
+ 450   2      }
+ 451   1      cmd_lcd(0xc0);
+ 452   1      display_lcd("SAVE     INC");
+ 453   1      while(1)
+ 454   1      {   if(INR==0)
+ 455   2       {
+ 456   3            delay_ms(10);    
+ 457   3        cmd_lcd(0x8A); // Go to starting position of 2nd line of LCD 
+ 458   3        p++;
+ 459   3        delay_ms(20);
+ 460   3         switch(cnt)
+ 461   3      {
+ 462   4      case 1:
+ 463   4      if(p>59)
+ 464   4      {
+ 465   5        p=0;
+ 466   5      }
+ 467   4      break;
+ 468   4      case 2:
+ 469   4        if(p>23)
+ 470   4      {
+ 471   5        p=0;
+ 472   5      }
+ 473   4         break;
+ 474   4      case 3:
+ 475   4         if(p>7)
+ 476   4      {
+ 477   5        p=0;
+ 478   5      }
+ 479   4      break;
+ 480   4      case 4:
+ 481   4         if(p>31)
+ 482   4      {
+ 483   5        p=0;
+ 484   5      }
+ 485   4      break;
+ 486   4      case 5:
+ 487   4         if(p>12)
+C51 COMPILER V9.60.7.0   TIMER                                                             11/08/2025 16:21:21 PAGE 9   
+
+ 488   4      {
+ 489   5        p=0;
+ 490   5      }
+ 491   4             break;
+ 492   4         case 6:
+ 493   4         if(p>99)
+ 494   4      {
+ 495   5        p=0;
+ 496   5      }   
+ 497   4      }    
+ 498   3        q=(p/10)<<4;
+ 499   3        q=q|(p%10);
+ 500   3        write_lcd((q/16)+48);
+ 501   3        write_lcd((q%16)+48); 
+ 502   3       }
+ 503   2      if(SET==0)
+ 504   2         break; 
+ 505   2      }
+ 506   1      write_i2c(0xD0,cnt,q);
+ 507   1      cmd_lcd(0x01);
+ 508   1      display_lcd("SAVING CHAGES");
+ 509   1      cmd_lcd(0xc0);
+ 510   1      display_lcd("PLEASE WAIT");
+ 511   1      // delay_ms(100);
+ 512   1      for(i=0;i<6;i++)
+ 513   1      {
+ 514   2      display_lcd(".");
+ 515   2      delay_ms(40);
+ 516   2      }
+ 517   1      cmd_lcd(0x01);
+ 518   1      }
+ 519           
+ 520          ###
+*** WARNING C314 IN LINE 520 OF timer.c: bad #directive syntax
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =   1091    ----
+   CONSTANT SIZE    =    223    ----
+   XDATA SIZE       =   ----    ----
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =     38       9
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  2 WARNING(S),  0 ERROR(S)
